@@ -29,6 +29,8 @@ class FW_AI_Abilities {
 		'border_presets'        => 'unysonplus_default_border_presets',
 		'section_style_presets' => '',
 		'typography_presets'    => '',
+		'style_classes'         => '', // Classes (8f): { name, extends (combo base slug), color, bg, …, custom_css }; elements carry them in style_classes
+		'color_modes'           => '', // Colour Modes (8d): { name, colors{preset slug: colour}, bg, text, muted, border, surface, header_bg, footer_bg, footer_text, vars, dark, auto_dark }
 	);
 
 	public static function register_categories() {
@@ -258,7 +260,7 @@ class FW_AI_Abilities {
 
 		self::ability( 'save-preset', 'unysonplus-build', array(
 			'label'               => __( 'Create or update a design preset', 'fw' ),
-			'description'         => __( 'Creates or updates ONE named preset in a Theme Settings preset list — type is the list id from list_presets (button_colors, button_sizes, border_presets (box presets), section_style_presets, theme_colors, typography_presets). values are merged into the existing preset of that name, or into a copy of the first preset for a new one; call describe_theme_settings with the type as id to see a preset\'s fields. Elements then use the preset by name, so every element wearing it changes together.', 'fw' ),
+			'description'         => __( 'Creates or updates ONE named preset in a Theme Settings preset list — type is the list id from list_presets (button_colors, button_sizes, border_presets (box presets), section_style_presets, theme_colors, typography_presets, style_classes (named classes; an element lists them in its style_classes att), color_modes (Colour Modes: a Dark mode, a second brand; switch with the color_mode_site setting, the page option color_mode or the color_mode option of a Section or Div)). values are merged into the existing preset of that name, or into a copy of the first preset for a new one; call describe_theme_settings with the type as id to see a preset\'s fields. Elements then use the preset by name, so every element wearing it changes together.', 'fw' ),
 			'input_schema'        => self::schema( array(
 				'type'   => array( 'type' => 'string' ),
 				'name'   => array( 'type' => 'string', 'minLength' => 1 ),
@@ -351,6 +353,17 @@ class FW_AI_Abilities {
 			'permission_callback' => self::cap( 'edit_posts' ),
 			'execute_callback'    => array( 'FW_AI_Visual', 'check' ),
 			'annotations'         => $read,
+		) );
+
+		self::ability( 'preview-link', 'unysonplus-build', array(
+			'label'               => __( 'Get a preview link for a draft', 'fw' ),
+			'description'         => __( 'A link that shows one page or post exactly as visitors will see it, drafts, private and scheduled ones included, without signing in: open it in a browser to look at the page (take screenshots on desktop and phone) before it is published. It works for 15 minutes, for that one post only, and the page is marked noindex; ask again for a fresh link. A published post returns its own address.', 'fw' ),
+			'input_schema'        => self::schema( array(
+				'post_id' => array( 'type' => 'integer' ),
+			), array( 'post_id' ) ),
+			'permission_callback' => self::cap( 'edit_posts' ),
+			'execute_callback'    => array( 'FW_AI_Visual', 'preview_link' ),
+			'annotations'         => array( 'readonly' => false, 'destructive' => false, 'idempotent' => false ),
 		) );
 
 		self::ability( 'list-settings-revisions', 'unysonplus-undo', array(

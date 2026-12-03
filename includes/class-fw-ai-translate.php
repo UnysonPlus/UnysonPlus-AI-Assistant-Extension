@@ -36,7 +36,7 @@ class FW_AI_Translate {
 
 		fw_ai_register_ability( 'translate-page', array(
 			'label'       => __( 'Create a translated copy of a page', 'fw' ),
-			'description' => __( 'Creates a NEW DRAFT copy of a page (same layout, settings and images) with the text replaced by translations: translations = [{ key, text }] using the keys from get_page_text. Translate every key; keep HTML tags, {{placeholders}}, [shortcodes], URLs, brand and product names as they are. language is the language name for the title and notes ("French"); lang_code (e.g. "fr") also links the copy as a translation when a multilingual plugin that supports it is active. The original page is not changed; undo_change trashes the copy.', 'fw' ),
+			'description' => __( 'Creates a NEW DRAFT copy of a page (same layout, settings and images) with the text replaced by translations: translations = [{ key, text }] using the keys from get_page_text. Translate every key; keep HTML tags, {{placeholders}}, [shortcodes], URLs, brand and product names as they are. language is the language name for the title and notes ("French"); lang_code (e.g. "fr") also links the copy as a translation when the Languages extension or a multilingual plugin that supports it is active. The original page is not changed; undo_change trashes the copy.', 'fw' ),
 			'input'       => array(
 				'post_id'      => array( 'type' => 'integer' ),
 				'language'     => array( 'type' => 'string' ),
@@ -288,6 +288,10 @@ class FW_AI_Translate {
 			}
 			pll_save_post_translations( $group );
 			$linked = 'Linked as the ' . $language . ' translation in the multilingual plugin.';
+		}
+		// The built-in Languages extension (roadmap 8h): link the copy into the page's translation set.
+		if ( $linked === '' && $code !== '' && function_exists( 'fw_languages_link' ) && fw_languages_link( $src->ID, $new_id, $code ) ) {
+			$linked = 'Linked as the ' . $language . ' translation (Languages extension); once published it lives under that language prefix.';
 		}
 
 		$rev = FW_AI_Toolkit::snapshot( array( 'created_posts' => array( $new_id ) ), 'unysonplus/translate-page', 'Translated copy of "' . get_the_title( $src ) . '" (' . $language . ')' );

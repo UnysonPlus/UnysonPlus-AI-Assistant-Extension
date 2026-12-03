@@ -62,6 +62,35 @@ class FW_AI_Visual {
 	}
 
 	/**
+	 * The `preview-link` ability: a link that shows one draft (or private / scheduled post) to anyone who has it, for
+	 * 15 minutes, signed out, so an AI agent can open the page in a browser and look at it before it is published.
+	 * Only for someone who may edit that post; a published post just gets its own address.
+	 *
+	 * @param array $in { post_id }
+	 * @return array|WP_Error
+	 */
+	public static function preview_link( $in ) {
+		$id   = (int) ( $in['post_id'] ?? 0 );
+		$post = $id ? get_post( $id ) : null;
+		if ( ! $post || $post->post_status === 'trash' || $post->post_status === 'auto-draft' ) {
+			return new WP_Error( 'upw_ai_preview_post', 'No such post: give the post_id of a page or post.' );
+		}
+		if ( ! current_user_can( 'edit_post', $post->ID ) ) {
+			return new WP_Error( 'upw_ai_preview_cap', 'You cannot edit this post, so it cannot be previewed for you.', array( 'status' => 403 ) );
+		}
+		$published = $post->post_status === 'publish' && $post->post_password === '';
+		return array(
+			'post_id'    => (int) $post->ID,
+			'status'     => $post->post_status,
+			'url'        => self::view_url( $post ),
+			'expires_in' => $published ? null : self::PREVIEW_TTL,
+			'note'       => $published
+				? 'The post is published: this is its public address.'
+				: 'Works signed out, for this one post only, for 15 minutes; the page is marked noindex. Ask for a new link when it expires.',
+		);
+	}
+
+	/**
 	 * `posts_results`: on the main query, a valid token shows its one post as if published.
 	 *
 	 * @param WP_Post[] $posts
@@ -79,8 +108,18 @@ class FW_AI_Visual {
 		$posts[0]->post_status   = 'publish';
 		$posts[0]->post_password = '';
 		self::$preview_post      = $id;
-		add_action( 'send_headers', 'nocache_headers' );
+		// The headers are already sent by the time the query runs (send_headers fires before it), so they go out at
+		// template_redirect instead; the SEO extension writes its own robots tag, so its directives are swapped too.
+		add_action( 'template_redirect', function () {
+			if ( ! headers_sent() ) {
+				nocache_headers();
+				header( 'X-Robots-Tag: noindex, nofollow', true );
+			}
+		}, 0 );
 		add_filter( 'wp_robots', 'wp_robots_no_robots' );
+		add_filter( 'fw_seo_robots', function ( $d ) {
+			return array_merge( array( 'noindex', 'nofollow' ), array_diff( (array) $d, array( 'index', 'follow', 'noindex', 'nofollow' ) ) );
+		}, 99 );
 		add_filter( 'show_admin_bar', '__return_false' );
 		return $posts;
 	}

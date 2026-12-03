@@ -645,7 +645,7 @@ class FW_AI_Schema {
 		// { "value": "100", "unit": "px" } for padding.top, which saved and printed PHP warnings on the page.
 		if ( $type === 'spacing' && is_array( $value ) ) {
 			$layers = array( '' => $value );
-			foreach ( array( 'md', 'lg' ) as $dev ) {
+			foreach ( array( 'sm', 'md', 'lg', 'xl', 'xxl', 'xxxl' ) as $dev ) {
 				if ( isset( $value['advanced'][ $dev ] ) && is_array( $value['advanced'][ $dev ] ) ) {
 					$layers[ ".advanced.$dev" ] = $value['advanced'][ $dev ];
 				}
