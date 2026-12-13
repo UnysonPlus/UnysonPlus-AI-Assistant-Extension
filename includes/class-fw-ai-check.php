@@ -156,6 +156,12 @@ class FW_AI_Check {
 		// --- Options: main visual + untouched default text -------------------------------------
 		$leaves = FW_AI_Schema::leaves( $tag );
 		foreach ( self::visual_atts( $tag, $leaves ) as $id ) {
+			// An element can fill its visual another way: the icon box draws `custom_icon` (inline SVG)
+			// instead of the picked `icon`, and that is not an empty space.
+			$alt = 'custom_' . $id;
+			if ( isset( $atts[ $alt ] ) && ! self::is_empty_value( $atts[ $alt ] ) ) {
+				continue;
+			}
 			if ( self::is_empty_value( $atts[ $id ] ?? ( $leaves[ $id ][0]['value'] ?? null ) ) ) {
 				$issues[] = self::issue( 'warning', $path, $tag, sprintf( 'No %s set — the %s shows an empty space where it should be.', str_replace( '_', ' ', $id ), str_replace( '_', ' ', $tag ) ) );
 			}
