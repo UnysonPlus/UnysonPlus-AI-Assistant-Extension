@@ -11,7 +11,7 @@ $manifest['description'] = __(
 	'fw'
 );
 
-$manifest['version']     = '1.0.72';
+$manifest['version']     = '1.0.73';
 $manifest['display']     = true;
 $manifest['standalone']  = true;
 
@@ -47,6 +47,11 @@ $manifest['requires_wp']  = '6.9'; // Abilities API (wp_register_ability) landed
 /**
  * Changelog
  * ---------
+ * 1.0.73 - Install all. When several changes from an AI app wait for approval in wp-admin, the notice
+ *         has one Install all button beside the per-item Install and Discard. It runs exactly the
+ *         changes listed on the page, oldest first and plugin packages last, and stops at the first
+ *         failure, leaving the rest waiting.
+ *
  * 1.0.55 - Knowledge, a status box and Try it for the Chat AI channel (Chat → Settings → AI
  *          assistant). The tab now says whether the assistant can answer and through what (an AI
  *          provider from Settings → Connectors, or the AI Dev Kit on a local site only), whether

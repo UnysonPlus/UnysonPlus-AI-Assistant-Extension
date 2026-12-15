@@ -166,8 +166,11 @@ class FW_AI_Queue {
 		$jobs = array_filter( self::all(), function ( $j ) {
 			return $j['status'] === 'queued' && current_user_can( $j['cap'] );
 		} );
-		$done = isset( $_GET['upw_ai_queue'] ) ? sanitize_key( wp_unslash( $_GET['upw_ai_queue'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification -- display only
-		if ( $done !== '' ) {
+		$done = isset( $_GET['upw_ai_queue'] ) ? sanitize_text_field( wp_unslash( $_GET['upw_ai_queue'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification -- display only
+		if ( strpos( $done, ',' ) !== false ) {
+			self::batch_notice( array_map( 'sanitize_key', explode( ',', $done ) ) );
+		} elseif ( $done !== '' ) {
+			$done = sanitize_key( $done );
 			$all = self::all();
 			foreach ( $all as $j ) {
 				if ( strtolower( $j['id'] ) === $done ) {
@@ -190,10 +193,84 @@ class FW_AI_Queue {
 				. ' <a class="button button-primary button-small" href="' . esc_url( $url( 'run' ) ) . '">' . esc_html__( 'Install', 'fw' ) . '</a>'
 				. ' <a class="button button-small" href="' . esc_url( $url( 'discard' ) ) . '">' . esc_html__( 'Discard', 'fw' ) . '</a></li>';
 		}
-		echo '</ul></div>';
+		echo '</ul>';
+		if ( count( $jobs ) > 1 ) {
+			$ids = implode( ',', array_column( $jobs, 'id' ) );
+			$all = wp_nonce_url( admin_url( 'admin-post.php?action=' . self::ACTION . '&decision=run_all&jobs=' . rawurlencode( $ids ) ), self::ACTION . $ids );
+			/* translators: %d: how many changes are waiting */
+			echo '<p><a class="button button-primary" href="' . esc_url( $all ) . '">' . esc_html( sprintf( __( 'Install all (%d)', 'fw' ), count( $jobs ) ) ) . '</a></p>';
+		}
+		echo '</div>';
+	}
+
+	/**
+	 * What "Install all" did: one line when everything went in, otherwise what failed and what still waits.
+	 *
+	 * @param string[] $ids Lower-case job ids, in the order they were to run.
+	 */
+	private static function batch_notice( array $ids ) {
+		$ok      = 0;
+		$failed  = array();
+		$waiting = 0;
+		foreach ( self::all() as $j ) {
+			if ( ! in_array( strtolower( $j['id'] ), $ids, true ) || ! current_user_can( $j['cap'] ) ) {
+				continue;
+			}
+			if ( $j['status'] === 'done' ) {
+				++$ok;
+			} elseif ( $j['status'] === 'failed' ) {
+				$failed[] = $j;
+			} elseif ( $j['status'] === 'queued' ) {
+				++$waiting;
+			}
+		}
+		if ( ! $ok && ! $failed ) {
+			return;
+		}
+		echo '<div class="notice ' . ( $failed ? 'notice-error' : 'notice-success' ) . ' is-dismissible"><p><strong>'
+			/* translators: %d: how many changes were installed */
+			. esc_html( $ok ? sprintf( _n( '%d change installed.', '%d changes installed.', $ok, 'fw' ), $ok ) : __( 'Nothing was installed.', 'fw' ) ) . '</strong></p>';
+		foreach ( $failed as $j ) {
+			echo '<p>' . esc_html( $j['label'] ) . ': ' . esc_html( is_array( $j['result'] ) ? (string) ( $j['result']['message'] ?? '' ) : (string) $j['result'] ) . '</p>';
+		}
+		if ( $failed && $waiting ) {
+			/* translators: %d: how many changes were left waiting */
+			echo '<p>' . esc_html( sprintf( _n( 'Stopped there: %d change is still waiting.', 'Stopped there: %d changes are still waiting.', $waiting, 'fw' ), $waiting ) ) . '</p>';
+		}
+		echo '</div>';
+	}
+
+	/**
+	 * "Install all": runs exactly the jobs that were listed on the page (the nonce covers their ids, so
+	 * one queued later is never approved unseen). Oldest first, plugin packages last because they replace
+	 * this code; stops at the first failure, since later changes may rely on it.
+	 */
+	private static function handle_all() {
+		$ids = isset( $_GET['jobs'] ) ? sanitize_text_field( wp_unslash( $_GET['jobs'] ) ) : '';
+		check_admin_referer( self::ACTION . $ids );
+		$want = explode( ',', $ids );
+		$jobs = array_filter( self::all(), function ( $j ) use ( $want ) {
+			return in_array( $j['id'], $want, true ) && $j['status'] === 'queued' && current_user_can( $j['cap'] );
+		} );
+		uasort( $jobs, function ( $a, $b ) use ( $want ) {
+			return array( $a['kind'] === 'install_plugin', (int) $a['created'], array_search( $a['id'], $want, true ) )
+				<=> array( $b['kind'] === 'install_plugin', (int) $b['created'], array_search( $b['id'], $want, true ) );
+		} );
+		foreach ( $jobs as $j ) {
+			$j = self::decide( $j, true );
+			if ( $j['status'] === 'failed' ) {
+				break;
+			}
+		}
+		// Always a list (the trailing comma), so the summary is shown even when one job was left to run.
+		wp_safe_redirect( add_query_arg( 'upw_ai_queue', rawurlencode( strtolower( $ids ) . ',' ), wp_get_referer() ?: admin_url() ) );
+		exit;
 	}
 
 	public static function handle() {
+		if ( ( $_GET['decision'] ?? '' ) === 'run_all' ) { // phpcs:ignore WordPress.Security.NonceVerification -- checked in handle_all()
+			self::handle_all();
+		}
 		$id = isset( $_GET['job'] ) ? sanitize_text_field( wp_unslash( $_GET['job'] ) ) : '';
 		check_admin_referer( self::ACTION . $id );
 		$list = self::all();
@@ -205,7 +282,20 @@ class FW_AI_Queue {
 		if ( ! current_user_can( $j['cap'] ) ) {
 			wp_die( esc_html__( 'Your account cannot approve this.', 'fw' ) );
 		}
-		if ( ( $_GET['decision'] ?? '' ) === 'run' ) { // phpcs:ignore WordPress.Security.NonceVerification -- checked above
+		self::decide( $j, ( $_GET['decision'] ?? '' ) === 'run' ); // phpcs:ignore WordPress.Security.NonceVerification -- checked above
+		wp_safe_redirect( add_query_arg( 'upw_ai_queue', rawurlencode( strtolower( $id ) ), wp_get_referer() ?: admin_url() ) );
+		exit;
+	}
+
+	/**
+	 * Carry out one decision and record it.
+	 *
+	 * @param array $j
+	 * @param bool  $install true = run it, false = discard it.
+	 * @return array The job with its new status and result.
+	 */
+	private static function decide( array $j, $install ) {
+		if ( $install ) {
 			if ( function_exists( 'set_time_limit' ) ) {
 				@set_time_limit( 300 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors
 			}
@@ -224,10 +314,9 @@ class FW_AI_Queue {
 		$j['done_by']         = get_current_user_id();
 		$j['done_at']         = time();
 		$list                 = self::all();
-		$list[ $id ]          = $j;
+		$list[ $j['id'] ]     = $j;
 		self::save( $list );
-		wp_safe_redirect( add_query_arg( 'upw_ai_queue', rawurlencode( strtolower( $id ) ), wp_get_referer() ?: admin_url() ) );
-		exit;
+		return $j;
 	}
 
 	/**
