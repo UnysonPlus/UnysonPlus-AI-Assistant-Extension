@@ -209,6 +209,15 @@ class FW_AI_Schema {
 	public static function describe( $tag, $include_effects = false ) {
 		$is_layout = in_array( $tag, self::LAYOUT_TYPES, true );
 		if ( ! $is_layout && ! self::is_builder_element( $tag ) ) {
+			// One of the Shortcodes Library's downloads? Say so instead of "unknown".
+			$file = self::shortcodes()->get_path( '/includes/library/installer.php' );
+			if ( is_file( $file ) ) {
+				require_once $file;
+			}
+			$e = function_exists( 'upw_sc_lib_missing' ) ? upw_sc_lib_missing( array( $tag ) ) : array();
+			if ( $e ) {
+				return new WP_Error( 'upw_ai_element_not_installed', sprintf( 'The element "%s" (%s) is not on this site yet. It is a free download: ask the person to install it under Unyson+ > Shortcodes > Library (%s), then try again.', $tag, reset( $e )['title'], admin_url( 'admin.php?page=fw-shortcodes#library' ) ) );
+			}
 			return new WP_Error( 'upw_ai_unknown_element', sprintf( 'Unknown element "%s". Call unysonplus/list-elements for valid tags.', $tag ) );
 		}
 
