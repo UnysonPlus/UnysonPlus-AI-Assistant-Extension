@@ -26,7 +26,7 @@ class FW_AI_Translate {
 	public static function register() {
 		fw_ai_register_ability( 'get-page-text', array(
 			'label'       => __( 'Get a page\'s text for translation', 'fw' ),
-			'description' => __( 'Every piece of visitor-facing text on a page as a list of { key, text }: the title, the excerpt and each text in the page content (never ids, CSS, colours, links or settings). Translate each text and pass the list to translate_page with the same keys.', 'fw' ),
+			'description' => __( 'Every piece of visitor-facing text on a page as a list of { key, text }: the title, the excerpt and each text in the page content (form labels and choices too; never ids, CSS, colours, links or settings). Translate each text and pass the list to translate_page with the same keys.', 'fw' ),
 			'input'       => array( 'post_id' => array( 'type' => 'integer' ) ),
 			'required'    => array( 'post_id' ),
 			'permission'  => 'edit_post',
@@ -128,6 +128,15 @@ class FW_AI_Translate {
 	 * @param array    $out
 	 */
 	private static function walk_atts( $value, array $keys, $path, array &$out ) {
+		$fields = FW_AI_Replace::form_fields( $value );
+		if ( $fields !== null ) {
+			foreach ( FW_AI_Replace::form_texts( $fields ) as $at => $text ) {
+				if ( self::is_text( $text ) ) {
+					$out[] = array( 'key' => 'b:' . $path . '|' . implode( '.', array_merge( $keys, array( 'json', preg_replace( '/\./', '.options.', $at, 1 ) ) ) ), 'text' => $text );
+				}
+			}
+			return;
+		}
 		if ( is_array( $value ) ) {
 			foreach ( $value as $k => $v ) {
 				if ( ! is_int( $k ) && ( preg_match( is_array( $v ) ? FW_AI_Replace::TECH_GROUP : FW_AI_Replace::TECH_KEY, (string) $k ) || preg_match( FW_AI_Replace::LINK_KEY, (string) $k ) ) ) {
@@ -342,11 +351,27 @@ class FW_AI_Translate {
 				$ref =& $ref[ $i ]['atts'];
 			}
 		}
-		foreach ( explode( '.', $att ) as $k ) {
+		// A form's label or choice: "form.json.4.options.choices.1".
+		$in_form = preg_match( '/^(.+)\.json\.(\d+)\.options\.(\w+)(?:\.(\d+))?$/', $att, $m );
+		foreach ( explode( '.', $in_form ? $m[1] : $att ) as $k ) {
 			if ( ! is_array( $ref ) || ! array_key_exists( ctype_digit( $k ) ? (int) $k : $k, $ref ) ) {
 				return false;
 			}
 			$ref =& $ref[ ctype_digit( $k ) ? (int) $k : $k ];
+		}
+		if ( $in_form ) {
+			$old = FW_AI_Replace::form_fields( $ref );
+			$new = $old;
+			if ( isset( $m[4] ) ? ! isset( $old[ $m[2] ]['options'][ $m[3] ][ $m[4] ] ) : ! isset( $old[ $m[2] ]['options'][ $m[3] ] ) ) {
+				return false;
+			}
+			if ( isset( $m[4] ) ) {
+				$new[ $m[2] ]['options'][ $m[3] ][ $m[4] ] = $text;
+			} else {
+				$new[ $m[2] ]['options'][ $m[3] ] = $text;
+			}
+			$ref = FW_AI_Replace::form_value( $ref, $old, $new );
+			return true;
 		}
 		if ( ! is_string( $ref ) ) {
 			return false;

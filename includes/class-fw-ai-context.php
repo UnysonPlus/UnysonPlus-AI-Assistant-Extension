@@ -350,16 +350,50 @@ class FW_AI_Context {
 			return;
 		}
 		fw_ai_register_ability( 'update-site-identity', array(
-			'label'       => __( 'Update the site title, tagline or icon', 'fw' ),
-			'description' => 'Sets WordPress\'s own site identity (Settings → General): title, tagline, and the site icon (a square image already in the Media Library, by attachment id; 0 removes it). Pass only what should change. Live immediately; undo_change reverts it.',
+			'label'       => __( 'Update the site title, tagline, logo or icon', 'fw' ),
+			'description' => 'Sets the site identity: title, tagline, the logo and the site icon (images already in the Media Library, by attachment id). logo_id: 0 removes the logo picture everywhere (header, share image, structured data) and shows the site title as text instead; icon_id: 0 removes the site icon. A new logo also clears the old one\'s phone, sticky and retina versions. Pass only what should change. Live immediately; undo_change reverts it.',
 			'input'       => array(
 				'title'   => array( 'type' => 'string' ),
 				'tagline' => array( 'type' => 'string' ),
+				'logo_id' => array( 'type' => 'integer' ),
 				'icon_id' => array( 'type' => 'integer' ),
 			),
 			'permission'  => 'manage_options',
 			'execute'     => array( __CLASS__, 'update_identity' ),
 		) );
+	}
+
+	/**
+	 * The header_logo setting with another logo and / or site icon.
+	 *
+	 * @param array    $h    Current value.
+	 * @param int|null $logo Attachment id, 0 = no logo picture, null = leave it.
+	 * @param int|null $icon The same for the site icon.
+	 * @return array
+	 */
+	private static function header_identity( array $h, $logo, $icon ) {
+		$file = static function ( $id ) {
+			return $id ? array( 'attachment_id' => (string) $id, 'url' => (string) wp_get_attachment_url( $id ) ) : array();
+		};
+		if ( null !== $icon ) {
+			$h['favicon'] = $file( $icon );
+		}
+		if ( null === $logo ) {
+			return $h;
+		}
+		$t = isset( $h['logo_type'] ) && is_array( $h['logo_type'] ) ? $h['logo_type'] : array();
+		foreach ( array( 'image', 'image_2x', 'sticky_image', 'mobile_image', 'transparent_image' ) as $k ) {
+			$t['simple'][ $k ] = $k === 'image' ? $file( $logo ) : array();
+		}
+		$t['simple']['alt'] = '';
+		$t['logo_type']     = $logo ? 'simple' : 'custom';
+		if ( ! $logo ) {
+			$t['custom']               = isset( $t['custom'] ) && is_array( $t['custom'] ) ? $t['custom'] : array();
+			$t['custom']['site_title'] = wp_specialchars_decode( (string) get_option( 'blogname' ), ENT_QUOTES );
+			$t['custom']              += array( 'logo_tagline_show' => $t['simple']['logo_tagline_show'] ?? 'no' );
+		}
+		$h['logo_type'] = $t;
+		return $h;
 	}
 
 	/**
@@ -396,20 +430,60 @@ class FW_AI_Context {
 				$changes['site_icon'] = $id;
 			}
 		}
+		$logo = null;
+		if ( array_key_exists( 'logo_id', $in ) ) {
+			$logo = (int) $in['logo_id'];
+			$mime = $logo ? (string) get_post_mime_type( $logo ) : '';
+			if ( $logo && strpos( $mime, 'image/' ) !== 0 ) {
+				$errors[] = 'logo_id is not an image in the Media Library.';
+			}
+		}
 		if ( $errors ) {
 			return new WP_Error( 'upw_ai_identity_invalid', 'Nothing was changed: ' . implode( ' ', $errors ), array( 'status' => 400 ) );
 		}
-		if ( ! $changes ) {
-			return new WP_Error( 'upw_ai_identity_empty', 'Pass at least one of title, tagline, icon_id.', array( 'status' => 400 ) );
+		if ( ! $changes && null === $logo ) {
+			return new WP_Error( 'upw_ai_identity_empty', 'Pass at least one of title, tagline, logo_id, icon_id.', array( 'status' => 400 ) );
 		}
 		$labels = array( 'blogname' => 'title', 'blogdescription' => 'tagline', 'site_icon' => 'site icon' );
-		$rev    = fw_ai_snapshot( array( 'options' => array_keys( $changes ) ), 'unysonplus/update-site-identity', 'Site ' . implode( ', ', array_intersect_key( $labels, $changes ) ) );
+		$names  = array_values( array_intersect_key( $labels, $changes ) );
+		$options = array_keys( $changes );
+		if ( null !== $logo ) {
+			$names[]   = 'logo';
+			$options[] = 'theme_mods_' . get_stylesheet();
+		}
+		// The theme keeps its own copy of the logo and icon (Theme Settings → Header → Identity) and refills
+		// WordPress's from it, so both are written together.
+		$header = ( null !== $logo || isset( $changes['site_icon'] ) || isset( $changes['blogname'] ) ) && function_exists( 'fw_get_db_settings_option' ) ? fw_get_db_settings_option( 'header_logo' ) : null;
+		if ( is_array( $header ) ) {
+			$options[] = 'fw_theme_settings_options:' . fw()->theme->manifest->get_id();
+		} else {
+			$header = null;
+		}
+		// A header that shows the site title as text follows the new title.
+		$was = wp_specialchars_decode( (string) get_option( 'blogname' ), ENT_QUOTES );
+		if ( $header && isset( $changes['blogname'], $header['logo_type']['custom']['site_title'] ) && trim( (string) $header['logo_type']['custom']['site_title'] ) === trim( $was ) ) {
+			$header['logo_type']['custom']['site_title'] = $changes['blogname'];
+		}
+		$rev = fw_ai_snapshot( array( 'options' => $options ), 'unysonplus/update-site-identity', 'Site ' . implode( ', ', $names ) );
 		foreach ( $changes as $opt => $v ) {
 			update_option( $opt, $v );
 		}
+		if ( null !== $logo ) {
+			if ( $logo ) {
+				set_theme_mod( 'custom_logo', $logo );
+			} else {
+				remove_theme_mod( 'custom_logo' );
+			}
+			$changes['logo_id'] = $logo;
+		}
+		if ( $header ) {
+			$old_all = (array) fw_get_db_settings_option();
+			fw_set_db_settings_option( 'header_logo', self::header_identity( $header, $logo, $changes['site_icon'] ?? null ) );
+			FW_AI_Settings::written( $old_all, array( 'header_logo' ) );
+		}
 		return array(
 			'ok'               => true,
-			'message'          => 'Updated the site ' . implode( ', ', array_intersect_key( $labels, $changes ) ) . '.',
+			'message'          => 'Updated the site ' . implode( ', ', $names ) . '.' . ( 0 === $logo ? ' The header now shows the site title as text.' : '' ),
 			'updated'          => $changes,
 			'undo_revision_id' => (int) $rev,
 		);

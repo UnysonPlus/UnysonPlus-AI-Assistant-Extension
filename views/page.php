@@ -37,7 +37,7 @@ $form_open = static function ( $action, $extra = '' ) {
 
 // The form that was just submitted, so its section stays open after the reload.
 $posted        = isset( $_POST['upw_ai_action'] ) ? sanitize_key( wp_unslash( $_POST['upw_ai_action'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification
-$open_advanced = $new_connection || in_array( $posted, array( 'save_panel', 'save_mode', 'create_password', 'revoke_password', 'revoke_app', 'save_access', 'reset', 'check_connection', 'fix_permalinks' ), true );
+$open_advanced = $new_connection || in_array( $posted, array( 'save_panel', 'save_mode', 'create_password', 'revoke_password', 'revoke_app', 'save_access', 'reset', 'check_connection', 'fix_permalinks', 'add_templates' ), true );
 ?>
 <div class="wrap upw-ai-settings">
 
@@ -123,6 +123,11 @@ $open_advanced = $new_connection || in_array( $posted, array( 'save_panel', 'sav
 		?>
 	</p>
 
+	<p class="upw-ai-note upw-ai-outside-link">
+		<?php esc_html_e( 'Want an AI app such as Claude, Claude Code or Cursor to work on this site from outside WordPress? You do not need the steps below.', 'fw' ); ?>
+		<a href="#upw-ai-outside"><?php esc_html_e( 'Connect an outside AI app', 'fw' ); ?></a>
+	</p>
+
 	<details class="upw-ai-section upw-ai-connect"<?php echo $state === 'ready' ? '' : ' open'; ?>>
 		<summary><h2><?php echo $state === 'ready' ? esc_html__( 'Other ways to connect an AI', 'fw' ) : esc_html__( 'Connect an AI', 'fw' ); ?></h2></summary>
 
@@ -170,6 +175,21 @@ $open_advanced = $new_connection || in_array( $posted, array( 'save_panel', 'sav
 			</div>
 		<?php endif; ?>
 	</details>
+
+	<script>
+	( function () {
+		// #upw-ai-outside (from the link above, the docs or a template's page) opens Advanced and goes there.
+		function go() {
+			var t = document.getElementById( 'upw-ai-outside' ), d = t && t.closest( 'details' );
+			if ( location.hash === '#upw-ai-outside' && d ) { d.open = true; t.scrollIntoView(); }
+		}
+		addEventListener( 'hashchange', go );
+		addEventListener( 'DOMContentLoaded', go );
+		document.addEventListener( 'click', function ( e ) {
+			if ( e.target.closest && e.target.closest( 'a[href="#upw-ai-outside"]' ) ) { setTimeout( go ); }
+		} );
+	} )();
+	</script>
 
 	<section class="upw-ai-section">
 		<h2><?php esc_html_e( 'Where the assistant appears', 'fw' ); ?></h2>
@@ -254,6 +274,13 @@ $open_advanced = $new_connection || in_array( $posted, array( 'save_panel', 'sav
 				</ol>
 				<p class="upw-ai-muted"><?php esc_html_e( 'Apps with a web sign-in need only the Server URL: they open a page here where you press Allow. To disconnect anything, use Revoke or Sign out in the lists below.', 'fw' ); ?></p>
 			</div>
+
+			<?php if ( ! fw_ext( 'template-library' ) && current_user_can( 'install_plugins' ) ) : ?>
+				<?php $form_open( 'add_templates', ' class="upw-ai-inline-form upw-ai-templates"' ); ?>
+					<span><?php esc_html_e( 'Starting from a free Unyson+ template? Turn on the Template Library first, before you connect the app, so it can import the template.', 'fw' ); ?></span>
+					<?php submit_button( __( 'Turn on Template Library', 'fw' ), 'secondary', 'submit', false ); ?>
+				</form>
+			<?php endif; ?>
 
 			<?php if ( $new_connection ) : ?>
 				<?php
@@ -508,6 +535,8 @@ $open_advanced = $new_connection || in_array( $posted, array( 'save_panel', 'sav
 	.upw-ai-settings .upw-ai-note { margin: .75rem 0 0; padding: .6rem .8rem; border-radius: 6px; background: var(--ai-panel2); color: var(--ai-text2); }
 
 	/* Status: the one thing a newcomer needs first. The dot is decoration; the title says it in words. */
+	.upw-ai-settings .upw-ai-outside-link { margin: 1rem 0; }
+	.upw-ai-settings .upw-ai-templates { margin: 1rem 0 1.25rem; }
 	.upw-ai-settings .upw-ai-status {
 		display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 1rem;
 		margin: 0 0 1rem; padding: 1.1rem 1.25rem;

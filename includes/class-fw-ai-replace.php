@@ -295,6 +295,20 @@ class FW_AI_Replace {
 	 * @return mixed
 	 */
 	private static function walk_value( $value, array $keys, array $o, array &$hits, &$skipped ) {
+		$fields = self::form_fields( $value );
+		if ( $fields !== null ) {
+			$new = $fields;
+			foreach ( self::form_texts( $fields ) as $at => $text ) {
+				list( $i, $name, $c ) = array_pad( explode( '.', $at ), 3, null );
+				$text = self::walk_value( $text, array_merge( $keys, array( 'json', $i, 'options', $name ), $c === null ? array() : array( $c ) ), $o, $hits, $skipped );
+				if ( $c === null ) {
+					$new[ $i ]['options'][ $name ] = $text;
+				} else {
+					$new[ $i ]['options'][ $name ][ $c ] = $text;
+				}
+			}
+			return $new === $fields ? $value : self::form_value( $value, $fields, $new );
+		}
 		if ( is_array( $value ) ) {
 			foreach ( $value as $k => $v ) {
 				if ( ! is_int( $k ) && preg_match( is_array( $v ) ? self::TECH_GROUP : self::TECH_KEY, (string) $k ) ) {
@@ -317,6 +331,149 @@ class FW_AI_Replace {
 			$hits[] = array( 'field' => implode( '.', $keys ), 'before' => $value, 'after' => $new, 'n' => $n );
 		}
 		return $new;
+	}
+
+	/* ------------------------------------------------------------------ *
+	 * A contact form's fields: one JSON string inside the element ({ json: "[{type, shortcode, options}]" }),
+	 * so its labels and choices are words a visitor reads that a plain walk would take for a setting.
+	 * ------------------------------------------------------------------ */
+
+	/** Field options a visitor reads. */
+	const FORM_TEXT = array( 'label', 'title', 'subtitle', 'placeholder', 'info', 'default_value', 'choices' );
+
+	/**
+	 * The fields of a form-builder value, or null when the value is not one.
+	 *
+	 * @param mixed $value
+	 * @return array[]|null
+	 */
+	public static function form_fields( $value ) {
+		if ( ! is_array( $value ) || ! isset( $value['json'] ) || ! is_string( $value['json'] ) ) {
+			return null;
+		}
+		$fields = json_decode( $value['json'], true );
+		return is_array( $fields ) && isset( $fields[0]['shortcode'], $fields[0]['options'] ) ? $fields : null;
+	}
+
+	/**
+	 * @param array[] $fields
+	 * @return array "index.option" or "index.choices.n" => text
+	 */
+	public static function form_texts( array $fields ) {
+		$out = array();
+		foreach ( $fields as $i => $f ) {
+			if ( ( $f['type'] ?? '' ) === 'hidden' ) {
+				continue; // never shown
+			}
+			foreach ( self::FORM_TEXT as $name ) {
+				$v = $f['options'][ $name ] ?? '';
+				foreach ( is_array( $v ) ? $v : array() as $c => $choice ) {
+					if ( is_string( $choice ) && $choice !== '' ) {
+						$out[ $i . '.' . $name . '.' . $c ] = $choice;
+					}
+				}
+				if ( is_string( $v ) && $v !== '' ) {
+					$out[ $i . '.' . $name ] = $v;
+				}
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * The form value with changed fields. A rule "show this field when … is <choice>" follows a reworded choice.
+	 *
+	 * @param array   $value
+	 * @param array[] $old
+	 * @param array[] $new Same fields, same order.
+	 * @return array
+	 */
+	public static function form_value( array $value, array $old, array $new ) {
+		$map = array();
+		foreach ( $old as $i => $f ) {
+			$to = $new[ $i ]['options']['choices'] ?? array();
+			foreach ( (array) ( $f['options']['choices'] ?? array() ) as $c => $choice ) {
+				if ( isset( $to[ $c ] ) && $to[ $c ] !== $choice ) {
+					$map[ (string) ( $f['shortcode'] ?? '' ) ][ (string) $choice ] = $to[ $c ];
+				}
+			}
+		}
+		foreach ( $new as $i => $f ) {
+			$on = (string) ( $f['options']['cond_field'] ?? '' );
+			$is = (string) ( $f['options']['cond_value'] ?? '' );
+			if ( isset( $map[ $on ][ $is ] ) ) {
+				$new[ $i ]['options']['cond_value'] = $map[ $on ][ $is ];
+			}
+		}
+		$value['json'] = wp_json_encode( $new );
+		return $value;
+	}
+
+	/**
+	 * Change fields of a form: label, choices, placeholder …, or remove a field.
+	 *
+	 * @param array   $value   The form-builder value.
+	 * @param array[] $changes [{ field: its shortcode or label, …options, remove? }]
+	 * @param array   $errors
+	 * @return array
+	 */
+	public static function form_edit( array $value, array $changes, array &$errors ) {
+		$fields = self::form_fields( $value );
+		if ( $fields === null ) {
+			$errors[] = 'form_fields: this element has no form fields of its own (a contact_form element has; one that shows a Saved Form is edited under Unyson+ → Forms).';
+			return $value;
+		}
+		$names = array();
+		foreach ( $fields as $f ) {
+			$names[] = $f['shortcode'] . ' ("' . ( $f['options']['label'] ?? $f['options']['title'] ?? '' ) . '")';
+		}
+		foreach ( $changes as $n => $ch ) {
+			$ch  = (array) $ch;
+			$key = (string) ( $ch['field'] ?? '' );
+			$at  = null;
+			foreach ( $fields as $i => $f ) {
+				if ( $key !== '' && ( $f['shortcode'] === $key || ( $f['options']['label'] ?? null ) === $key ) ) {
+					$at = $i;
+					break;
+				}
+			}
+			if ( $at === null ) {
+				$errors[] = sprintf( 'form_fields[%d].field "%s" is not in this form. Its fields: %s.', $n, $key, implode( ', ', $names ) );
+				continue;
+			}
+			if ( ! empty( $ch['remove'] ) ) {
+				foreach ( $fields as $f ) {
+					if ( ( $f['options']['cond_field'] ?? '' ) === $fields[ $at ]['shortcode'] && ( $f['options']['cond_enabled'] ?? '' ) === 'yes' ) {
+						$errors[] = sprintf( 'form_fields[%d]: "%s" is shown depending on "%s"; change or remove that one first.', $n, $f['shortcode'], $key );
+					}
+				}
+				unset( $fields[ $at ] );
+				continue;
+			}
+			unset( $ch['field'], $ch['remove'] );
+			foreach ( $ch as $opt => $v ) {
+				if ( ! array_key_exists( $opt, (array) $fields[ $at ]['options'] ) ) {
+					$errors[] = sprintf( 'form_fields[%d]: "%s" has no option "%s" (it has %s).', $n, $key, $opt, implode( ', ', array_keys( (array) $fields[ $at ]['options'] ) ) );
+				} elseif ( $opt === 'choices' ) {
+					$v = array_values( array_filter( array_map( 'sanitize_text_field', array_map( 'strval', (array) $v ) ), 'strlen' ) );
+					if ( ! $v ) {
+						$errors[] = sprintf( 'form_fields[%d].choices needs at least one choice.', $n );
+					}
+					$fields[ $at ]['options']['choices'] = $v;
+				} elseif ( is_bool( $fields[ $at ]['options'][ $opt ] ) ) {
+					$fields[ $at ]['options'][ $opt ] = (bool) $v;
+				} elseif ( is_string( $fields[ $at ]['options'][ $opt ] ) && is_scalar( $v ) ) {
+					$fields[ $at ]['options'][ $opt ] = wp_kses_post( (string) $v );
+				} else {
+					$errors[] = sprintf( 'form_fields[%d].%s has the wrong kind of value.', $n, $opt );
+				}
+			}
+		}
+		if ( ! $fields ) {
+			$errors[] = 'form_fields would leave the form without fields.';
+		}
+		$value['json'] = wp_json_encode( array_values( $fields ) );
+		return $value;
 	}
 
 	/**
@@ -345,10 +502,25 @@ class FW_AI_Replace {
 		if ( strpos( $value, '<' ) === false || $is_link || $looks_link ) {
 			return self::sub( $value, $o, $n );
 		}
-		// HTML: change the text between tags only, never a tag or an attribute.
+		// HTML: change the text between tags only, never a tag or an attribute (but a link's address with include_links).
 		$parts = preg_split( '/(<[^>]*>)/', $value, -1, PREG_SPLIT_DELIM_CAPTURE );
 		foreach ( $parts as $i => $part ) {
-			if ( $part === '' || $part[0] === '<' ) {
+			if ( $part === '' ) {
+				continue;
+			}
+			if ( $part[0] === '<' ) {
+				if ( stripos( $part, 'href' ) !== false ) {
+					$parts[ $i ] = preg_replace_callback( '/(\shref\s*=\s*)(["\'])(.*?)\2/is', function ( $m ) use ( $o, &$n, &$skip, $re ) {
+						if ( ! $o['include_links'] ) {
+							$skip += (int) preg_match_all( $re, $m[3] );
+							return $m[0];
+						}
+						$c   = 0;
+						$url = self::sub( $m[3], $o, $c );
+						$n  += $c;
+						return $c ? $m[1] . $m[2] . str_replace( $m[2], $m[2] === '"' ? '&quot;' : '&#039;', $url ) . $m[2] : $m[0];
+					}, $part );
+				}
 				continue;
 			}
 			$c          = 0;

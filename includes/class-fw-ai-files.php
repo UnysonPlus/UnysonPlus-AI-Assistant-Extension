@@ -40,7 +40,7 @@ class FW_AI_Files {
 		// Undoing a permalink change must rebuild the rewrite rules, as saving one does.
 		add_action( 'fw_ai_assistant_change_restored', function ( $rev ) {
 			if ( isset( $rev['values']['options']['permalink_structure'] ) ) {
-				flush_rewrite_rules( false );
+				FW_AI_Connection::set_permalinks();
 			}
 		} );
 	}
@@ -1102,12 +1102,8 @@ class FW_AI_Files {
 			update_option( $k, $v );
 		}
 		if ( isset( $changes['permalink_structure'] ) ) {
-			// Through $wp_rewrite, not update_option(): the rewrite object keeps the structure it read at
-			// start-up, so a flush right after update_option() rebuilt the OLD rules and the new addresses 404'd.
-			global $wp_rewrite;
-			$wp_rewrite->set_permalink_structure( $changes['permalink_structure'] );
-			flush_rewrite_rules( false );
+			$warning = FW_AI_Connection::set_permalinks( $changes['permalink_structure'] );
 		}
-		return array( 'ok' => true, 'current' => self::reading_now(), 'undo_revision_id' => $undo );
+		return array( 'ok' => true, 'current' => self::reading_now(), 'undo_revision_id' => $undo ) + ( empty( $warning ) ? array() : array( 'warning' => $warning ) );
 	}
 }

@@ -174,12 +174,13 @@ class FW_AI_Abilities {
 
 		self::ability( 'update-element', 'unysonplus-build', array(
 			'label'               => __( 'Update an item\'s options', 'fw' ),
-			'description'         => __( 'Sets atts on one item (element or layout) by path. atts are merged over the current ones unless replace is true; set an att to null to reset it to its default. For a column, width changes its width. A revision is saved first.', 'fw' ),
+			'description'         => __( 'Sets atts on one item (element or layout) by path. atts are merged over the current ones unless replace is true; set an att to null to reset it to its default. For a column, width changes its width. For a contact form, form_fields changes single fields without resending the form: [{ field: its shortcode or label ("select_house"), then label, choices (a list), required, placeholder …, or remove: true }]. A revision is saved first.', 'fw' ),
 			'input_schema'        => self::schema( array(
 				'post_id' => array( 'type' => 'integer' ),
 				'path'    => array( 'type' => 'string' ),
 				'atts'    => array( 'type' => 'object' ),
 				'width'   => array( 'type' => 'string' ),
+				'form_fields' => array( 'type' => 'array', 'items' => array( 'type' => 'object' ) ),
 				'replace' => array( 'type' => 'boolean', 'default' => false ),
 			), array( 'post_id', 'path' ) ),
 			'permission_callback' => self::post_cap( 'edit_post' ),
@@ -321,7 +322,7 @@ class FW_AI_Abilities {
 
 		self::ability( 'replace-text', 'unysonplus-build', array(
 			'label'               => __( 'Find and replace text across the site', 'fw' ),
-			'description'         => __( 'Replaces text everywhere a visitor reads it: page-builder content of every page, post and template (drafts too), titles and excerpts, and Theme Settings text (footer copyright, top bar …). Never touches ids, CSS, colours, icons, images or settings; links / URLs only with include_links: true (use it for a phone number or e-mail in tel: / mailto: links); in HTML only the text between tags. TWO STEPS: a call without apply changes NOTHING and returns a preview (every change with before / after) and a plan code; show the person the preview and call again with apply: <plan> only after they agree. match_case and whole_word default to true. Limit with post_ids / post_types; include_theme_settings: false to leave Theme Settings alone. Every page is saved as a revision first and all of it can be undone.', 'fw' ),
+			'description'         => __( 'Replaces text everywhere a visitor reads it: page-builder content of every page, post and template (drafts too), titles and excerpts, form labels and choices, and Theme Settings text (footer copyright, top bar …). Never touches ids, CSS, colours, icons, images or settings; links / URLs only with include_links: true (use it for a phone number or e-mail in tel: / mailto: links, or a page address that changed); in HTML only the text between tags. TWO STEPS: a call without apply changes NOTHING and returns a preview (every change with before / after) and a plan code; show the person the preview and call again with apply: <plan> only after they agree. match_case and whole_word default to true. Limit with post_ids / post_types; include_theme_settings: false to leave Theme Settings alone. Every page is saved as a revision first and all of it can be undone.', 'fw' ),
 			'input_schema'        => self::schema( array(
 				'find'                   => array( 'type' => 'string' ),
 				'replace'                => array( 'type' => 'string' ),
@@ -801,11 +802,14 @@ class FW_AI_Abilities {
 				$node['width'] = (string) $in['width'];
 			}
 		}
+		if ( ! empty( $in['form_fields'] ) ) {
+			$atts['form'] = FW_AI_Replace::form_edit( (array) ( $atts['form'] ?? array() ), array_values( (array) json_decode( wp_json_encode( $in['form_fields'] ), true ) ), $errors );
+		}
 		if ( $errors ) {
 			return self::invalid( $errors );
 		}
-		if ( ! $given && ! isset( $in['width'] ) ) {
-			return new WP_Error( 'upw_ai_nothing', 'Nothing to change — pass atts and/or width.' );
+		if ( ! $given && ! isset( $in['width'] ) && empty( $in['form_fields'] ) ) {
+			return new WP_Error( 'upw_ai_nothing', 'Nothing to change — pass atts, width and/or form_fields.' );
 		}
 		$node['atts'] = $atts;
 		unset( $node );

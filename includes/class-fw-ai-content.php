@@ -38,14 +38,14 @@ class FW_AI_Content {
 
 		fw_ai_register_ability( 'content-upsert', array(
 			'label'       => __( 'Create or update posts of any type', 'fw' ),
-			'description' => __( 'Creates or updates up to 50 posts of any public post type (post, page, custom types such as review), each matched by type + slug so running it again updates instead of duplicating. items: [{ type, slug, title, status (publish|draft|pending|private, default draft), date ("Y-m-d H:i:s"), menu_order, excerpt, content (HTML; "/wp-content/…" links are made absolute), author (a user login), terms: { taxonomy: [slugs or names] }, featured_image: { id } or { file: "2018/10/x.png" }, meta: { key: value } (keys starting with "_" are refused), fw_options: { option_id: value } (Unyson+ post options, e.g. review_options) }]. For builder pages use create_page instead. Saved as one change undo_change reverts (created posts are trashed, updated ones restored).', 'fw' ),
+			'description' => __( 'Creates or updates up to 50 posts of any public post type (post, page, custom types such as review), each matched by type + slug so running it again updates instead of duplicating. To rename or re-address an existing post or page, pass its id: { id, title?, slug? } (slug is then its new address; builder pages too, their content stays). items: [{ id?, type, slug, title, status (publish|draft|pending|private, default draft), date ("Y-m-d H:i:s"), menu_order, excerpt, content (HTML; "/wp-content/…" links are made absolute), author (a user login), terms: { taxonomy: [slugs or names] }, featured_image: { id } or { file: "2018/10/x.png" }, meta: { key: value } (keys starting with "_" are refused), fw_options: { option_id: value } (Unyson+ post options, e.g. review_options) }]. For builder pages use create_page instead. Saved as one change undo_change reverts (created posts are trashed, updated ones restored).', 'fw' ),
 			'input'       => array(
 				'items' => array( 'type' => 'array', 'minItems' => 1, 'maxItems' => self::BATCH, 'items' => array( 'type' => 'object', 'properties' => array(
-					'type' => array( 'type' => 'string' ), 'slug' => array( 'type' => 'string' ), 'title' => array( 'type' => 'string' ),
+					'id' => array( 'type' => 'integer' ), 'type' => array( 'type' => 'string' ), 'slug' => array( 'type' => 'string' ), 'title' => array( 'type' => 'string' ),
 					'status' => array( 'type' => 'string' ), 'date' => array( 'type' => 'string' ), 'menu_order' => array( 'type' => 'integer' ),
 					'excerpt' => array( 'type' => 'string' ), 'content' => array( 'type' => 'string' ), 'author' => array( 'type' => 'string' ),
 					'terms' => array( 'type' => 'object' ), 'featured_image' => $ref, 'meta' => array( 'type' => 'object' ), 'fw_options' => array( 'type' => 'object' ),
-				), 'required' => array( 'type', 'slug' ) ) ),
+				) ) ),
 			),
 			'required'    => array( 'items' ),
 			'permission'  => 'edit_others_posts',
@@ -139,7 +139,11 @@ class FW_AI_Content {
 		$plan  = array();
 		// Validate everything first, so a bad item never leaves a half-applied batch.
 		foreach ( $items as $n => $it ) {
-			$type = sanitize_key( (string) ( $it['type'] ?? '' ) );
+			$by_id = ! empty( $it['id'] ) ? get_post( (int) $it['id'] ) : null;
+			if ( ! empty( $it['id'] ) && ( ! $by_id || 'trash' === $by_id->post_status || ( ! empty( $it['type'] ) && $it['type'] !== $by_id->post_type ) ) ) {
+				return new WP_Error( 'upw_ai_content', 'Item ' . ( $n + 1 ) . ': there is no ' . sanitize_key( (string) ( $it['type'] ?? 'post' ) ) . ' with id ' . (int) $it['id'] . '.' );
+			}
+			$type = $by_id ? $by_id->post_type : sanitize_key( (string) ( $it['type'] ?? '' ) );
 			$pto  = get_post_type_object( $type );
 			if ( ! $pto || ! $pto->public || in_array( $type, array( 'attachment', 'fw-portfolio-hidden' ), true ) ) {
 				return new WP_Error( 'upw_ai_content', 'Item ' . ( $n + 1 ) . ': "' . $type . '" is not a public post type on this site.' );
@@ -147,8 +151,8 @@ class FW_AI_Content {
 			if ( ! current_user_can( $pto->cap->edit_others_posts ) || ! current_user_can( $pto->cap->publish_posts ) ) {
 				return new WP_Error( 'upw_ai_content', 'Item ' . ( $n + 1 ) . ': your account cannot publish ' . $pto->labels->name . '.' );
 			}
-			$slug = sanitize_title( (string) ( $it['slug'] ?? '' ) );
-			if ( $slug === '' ) {
+			$slug = sanitize_title( (string) ( $it['slug'] ?? ( $by_id ? $by_id->post_name : '' ) ) );
+			if ( $slug === '' && ! $by_id ) {
 				return new WP_Error( 'upw_ai_content', 'Item ' . ( $n + 1 ) . ': slug is needed (it is how a re-run finds the same post).' );
 			}
 			foreach ( array_keys( (array) ( $it['meta'] ?? array() ) ) as $k ) {
@@ -163,7 +167,10 @@ class FW_AI_Content {
 			}
 			// get_page_by_path() also searches attachments, so an image whose slug matches would be
 			// "updated" into a post (its media record lost). Only a match of the same type counts.
-			$existing = get_page_by_path( $slug, OBJECT, $type );
+			$existing = $by_id ? $by_id : get_page_by_path( $slug, OBJECT, $type );
+			if ( $by_id && $slug !== '' && $slug !== $by_id->post_name && $slug !== wp_unique_post_slug( $slug, $by_id->ID, 'publish', $type, $by_id->post_parent ) ) {
+				return new WP_Error( 'upw_ai_content', 'Item ' . ( $n + 1 ) . ': the slug "' . $slug . '" is already used. Choose another slug.' );
+			}
 			if ( $existing && $existing->post_type !== $type ) {
 				$same = get_posts( array( 'post_type' => $type, 'name' => $slug, 'post_status' => 'any', 'numberposts' => 1, 'suppress_filters' => true ) );
 				if ( ! $same ) {
@@ -180,7 +187,7 @@ class FW_AI_Content {
 		foreach ( $plan as $p ) {
 			if ( $p[3] ) {
 				$id = (int) $p[3]->ID;
-				$spec['post_fields'][ $id ] = array( 'post_title', 'post_content', 'post_excerpt', 'post_status', 'menu_order' );
+				$spec['post_fields'][ $id ] = array( 'post_title', 'post_name', 'post_content', 'post_excerpt', 'post_status', 'menu_order' );
 				$spec['post_meta'][ $id ]   = array_merge( array( '_thumbnail_id', 'fw_options' ), array_keys( (array) ( $p[0]['meta'] ?? array() ) ) );
 				if ( ! empty( $p[0]['terms'] ) ) {
 					$spec['post_terms'][ $id ] = array_keys( (array) $p[0]['terms'] );
@@ -195,6 +202,7 @@ class FW_AI_Content {
 		foreach ( $plan as $p ) {
 			list( $it, $type, $slug, $existing ) = $p;
 			$args = array( 'post_type' => $type, 'post_name' => $slug );
+			$was  = $existing ? get_permalink( $existing->ID ) : '';
 			if ( $existing ) {
 				$args['ID'] = (int) $existing->ID;
 			}
@@ -258,7 +266,12 @@ class FW_AI_Content {
 					fw_set_db_post_option( $id, (string) $k, $v );
 				}
 			}
-			$out[] = array( 'slug' => $slug, 'type' => $type, 'id' => (int) $id, 'created' => ! $existing, 'url' => get_permalink( $id ) );
+			$row = array( 'slug' => $slug, 'type' => $type, 'id' => (int) $id, 'created' => ! $existing, 'url' => get_permalink( $id ) );
+			if ( $was && $was !== $row['url'] && $slug !== $existing->post_name ) {
+				$row['old_url'] = $was;
+				$row['next']    = 'The address changed. Update the links that still use the old one: replace_text with find "' . $existing->post_name . '", replace "' . $slug . '", include_links: true.';
+			}
+			$out[] = $row;
 		}
 		// Record what this batch created, so the same undo also removes it.
 		self::amend_snapshot( $undo, array( 'created_posts' => $created_posts, 'created_attachments' => $created_media ) );

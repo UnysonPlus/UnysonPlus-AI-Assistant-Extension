@@ -222,11 +222,26 @@ class FW_Extension_AI_Assistant extends FW_Extension {
 			FW_AI_Access::handle();
 			return;
 		}
+		if ( ! empty( $_GET['templates_on'] ) && fw_ext( 'template-library' ) ) { // phpcs:ignore WordPress.Security.NonceVerification -- only shows a message
+			$this->notices[] = array( 'success', __( 'Template Library is on. AI apps can now import Unyson+ templates; an app that is already connected may need to be connected again to see it.', 'fw' ) );
+		}
 		if ( 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) || empty( $_POST['upw_ai_action'] ) || ! current_user_can( 'manage_options' ) ) {
 			return;
 		}
 		$action = sanitize_key( wp_unslash( $_POST['upw_ai_action'] ) );
 		check_admin_referer( 'upw_ai_' . $action );
+
+		// Settings → Outside AI programs → Turn on Template Library.
+		if ( 'add_templates' === $action && current_user_can( 'install_plugins' ) ) {
+			$res = FW_AI_Extensions::manage( array( 'extension' => 'template-library', 'action' => 'install', 'confirm' => true ) );
+			if ( is_wp_error( $res ) ) {
+				$this->notices[] = array( 'error', $res->get_error_message() );
+				return;
+			}
+			// A new extension only loads on the next request.
+			wp_safe_redirect( add_query_arg( 'templates_on', 1, self::get_page_url() ) . '#upw-ai-outside' );
+			exit;
+		}
 
 		// Settings → Outside AI programs → Check the connection (and its one fix it can make itself).
 		if ( 'check_connection' === $action || 'fix_permalinks' === $action ) {

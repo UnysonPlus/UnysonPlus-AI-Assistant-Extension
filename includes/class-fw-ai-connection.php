@@ -111,6 +111,30 @@ class FW_AI_Connection {
 	}
 
 	/**
+	 * Save a permalink structure and make the web server follow it. Outside wp-admin (an AI app's request)
+	 * WordPress has not loaded the code that writes .htaccess, so without the two includes every address but
+	 * the home page is a 404 on Apache.
+	 *
+	 * @param string|null $structure Null: keep the saved one and only rebuild the rules.
+	 * @return string A warning for the person, or '' when all is well.
+	 */
+	public static function set_permalinks( $structure = null ) {
+		require_once ABSPATH . 'wp-admin/includes/file.php';
+		require_once ABSPATH . 'wp-admin/includes/misc.php';
+		global $wp_rewrite;
+		// Through $wp_rewrite, not update_option(): the rewrite object keeps the structure it read at
+		// start-up, so a flush right after update_option() would rebuild the OLD rules.
+		$wp_rewrite->set_permalink_structure( null === $structure ? (string) get_option( 'permalink_structure' ) : $structure );
+		flush_rewrite_rules( true );
+
+		if ( is_multisite() || ! got_mod_rewrite() || ! $wp_rewrite->using_mod_rewrite_permalinks() ) {
+			return '';
+		}
+		$rules = implode( '', extract_from_markers( get_home_path() . '.htaccess', 'WordPress' ) );
+		return strpos( $rules, 'RewriteRule' ) !== false ? '' : 'The addresses are saved, but the .htaccess file could not be written, so pages other than the home page may not open. Ask the person to open Settings → Permalinks, press Save Changes and follow what that screen says, then open a page to check.';
+	}
+
+	/**
 	 * "Plain" → "Post name", with the rewrite rules rebuilt (and .htaccess written on Apache).
 	 *
 	 * @return array A check item.
@@ -119,9 +143,7 @@ class FW_AI_Connection {
 		if ( (string) get_option( 'permalink_structure' ) !== '' ) {
 			return self::ok( __( 'Already using readable web addresses.', 'fw' ) );
 		}
-		global $wp_rewrite;
-		$wp_rewrite->set_permalink_structure( '/%postname%/' );
-		flush_rewrite_rules( true );
+		self::set_permalinks( '/%postname%/' );
 		if ( (string) get_option( 'permalink_structure' ) === '' ) {
 			return self::fail( __( 'The permalink setting could not be saved.', 'fw' ), __( 'Open Settings → Permalinks, choose "Post name" and press Save Changes.', 'fw' ) );
 		}

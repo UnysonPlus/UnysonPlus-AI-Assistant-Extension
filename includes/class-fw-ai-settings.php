@@ -224,6 +224,40 @@ class FW_AI_Settings {
 	}
 
 	/**
+	 * Paths where the patch holds an empty object but the current value does not: merging them changes nothing.
+	 *
+	 * @param mixed    $base
+	 * @param mixed    $patch
+	 * @param string   $path
+	 * @param string[] $out
+	 */
+	private static function ignored_empties( $base, $patch, $path, array &$out ) {
+		if ( ! is_array( $base ) || ! is_array( $patch ) || ! $base || ! self::is_assoc( $base ) || ! self::is_assoc( $patch ) ) {
+			return;
+		}
+		if ( ! $patch ) {
+			$out[] = $path;
+			return;
+		}
+		foreach ( $patch as $k => $v ) {
+			if ( array_key_exists( $k, $base ) ) {
+				self::ignored_empties( $base[ $k ], $v, $path . '.' . $k, $out );
+			}
+		}
+	}
+
+	/**
+	 * Another tool wrote these settings itself: rebuild the CSS and note that it was not a hand edit.
+	 *
+	 * @param array    $old_all Every setting before the write.
+	 * @param string[] $ids
+	 */
+	public static function written( array $old_all, array $ids ) {
+		self::saved( $old_all );
+		self::record_fingerprints( $ids );
+	}
+
+	/**
 	 * @param mixed $a
 	 * @return bool
 	 */
@@ -312,12 +346,35 @@ class FW_AI_Settings {
 		}
 		self::record_fingerprints( array_keys( $next ) );
 
+		// Report what really changed: an empty object merged into a filled one changes nothing.
+		$changed = array();
+		foreach ( array_keys( $next ) as $id ) {
+			if ( wp_json_encode( fw_get_db_settings_option( $id ) ) !== wp_json_encode( $before[ $id ] ) ) {
+				$changed[] = $id;
+			}
+		}
 		$out = array(
 			'ok'               => true,
-			'changed'          => array_keys( $next ),
+			'changed'          => $changed,
 			'undo_revision_id' => $rev,
-			'message'          => 'Saved and live on the site (generated CSS rebuilt).',
+			'message'          => $changed ? 'Saved and live on the site (generated CSS rebuilt).' : 'NOTHING CHANGED: the site already had these values, or an empty value was merged into a filled one.',
 		);
+		$unchanged = array_values( array_diff( array_keys( $next ), $changed ) );
+		if ( $unchanged ) {
+			$out['unchanged'] = $unchanged;
+		}
+		if ( $merge ) {
+			$ignored = array();
+			foreach ( $values as $id => $value ) {
+				if ( isset( $next[ $id ] ) ) {
+					self::ignored_empties( $before[ $id ], json_decode( wp_json_encode( $value ), true ), (string) $id, $ignored );
+				}
+			}
+			if ( $ignored ) {
+				$out['ignored'] = $ignored;
+				$out['message'] .= ' The empty values listed in "ignored" removed nothing: to clear a value, send its own keys as empty strings (a picture: {"attachment_id":"","url":""}). To remove the logo or site icon use update_site_identity (logo_id / icon_id: 0).';
+			}
+		}
 		if ( $skipped ) {
 			$out['skipped'] = $skipped;
 		}
